@@ -1,0 +1,224 @@
+@import "tailwindcss";
+@import "katex/dist/katex.min.css";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Fraunces', Georgia, serif;
+    --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono-tabular {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #0284c7;
+    outline-offset: 2px;
+  }
+
+  .dark button:focus-visible,
+  .dark a:focus-visible,
+  .dark input:focus-visible,
+  .dark select:focus-visible,
+  .dark textarea:focus-visible {
+    outline-color: #38bdf8;
+  }
+}
+
+/* Global layered academic backdrop aura (Light & Dark) */
+.bg-academy-aura-light {
+  background:
+    radial-gradient(1200px 640px at 6% -6%, rgba(14, 165, 233, 0.14), transparent 58%),
+    radial-gradient(960px 560px at 94% 8%, rgba(6, 78, 59, 0.08), transparent 55%),
+    radial-gradient(760px 440px at 52% 48%, rgba(217, 119, 6, 0.05), transparent 62%),
+    radial-gradient(900px 520px at 50% 98%, rgba(56, 189, 248, 0.09), transparent 65%),
+    linear-gradient(180deg, #F6FAFE 0%, #FFFFFF 42%, #F5F9FD 100%);
+}
+
+.bg-academy-aura-dark {
+  background:
+    radial-gradient(1200px 640px at 8% -6%, rgba(14, 165, 233, 0.20), transparent 58%),
+    radial-gradient(920px 520px at 92% 12%, rgba(16, 185, 129, 0.11), transparent 56%),
+    radial-gradient(740px 420px at 50% 42%, rgba(245, 158, 11, 0.045), transparent 64%),
+    radial-gradient(980px 560px at 50% 98%, rgba(30, 64, 175, 0.15), transparent 65%),
+    linear-gradient(180deg, #040914 0%, #070E1E 48%, #040813 100%);
+}
+
+.bg-academic-grid {
+  background-image:
+    linear-gradient(to right, rgba(2, 132, 199, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(2, 132, 199, 0.05) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+.dark .bg-academic-grid {
+  background-image:
+    linear-gradient(to right, rgba(56, 189, 248, 0.055) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(56, 189, 248, 0.055) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+.surface-glass-card {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.97) 0%, rgba(246, 250, 255, 0.92) 100%);
+  backdrop-filter: blur(18px);
+  box-shadow:
+    0 14px 36px -14px rgba(15, 23, 42, 0.09),
+    0 2px 8px -2px rgba(15, 23, 42, 0.04),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+.dark .surface-glass-card {
+  background: linear-gradient(180deg, rgba(15, 26, 52, 0.92) 0%, rgba(8, 16, 35, 0.89) 100%);
+  backdrop-filter: blur(18px);
+  box-shadow:
+    0 22px 52px -18px rgba(2, 6, 23, 0.82),
+    0 2px 8px -2px rgba(2, 6, 23, 0.5),
+    inset 0 1px 0 rgba(186, 230, 253, 0.14);
+}
+
+.surface-prismatic-card {
+  position: relative;
+  background:
+    radial-gradient(circle at 100% 0%, rgba(14, 165, 233, 0.08), transparent 46%),
+    radial-gradient(circle at 0% 100%, rgba(217, 119, 6, 0.05), transparent 45%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(244, 249, 255, 0.94) 100%);
+  backdrop-filter: blur(18px);
+  box-shadow:
+    0 16px 40px -16px rgba(2, 132, 199, 0.14),
+    0 2px 8px -2px rgba(15, 23, 42, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.98);
+}
+
+.dark .surface-prismatic-card {
+  background:
+    radial-gradient(circle at 100% 0%, rgba(56, 189, 248, 0.12), transparent 48%),
+    radial-gradient(circle at 0% 100%, rgba(245, 158, 11, 0.06), transparent 45%),
+    linear-gradient(180deg, rgba(16, 29, 58, 0.93) 0%, rgba(8, 16, 36, 0.90) 100%);
+  backdrop-filter: blur(18px);
+  box-shadow:
+    0 24px 56px -18px rgba(2, 6, 23, 0.86),
+    0 2px 10px -2px rgba(2, 6, 23, 0.55),
+    inset 0 1px 0 rgba(186, 230, 253, 0.16);
+}
+
+@keyframes buddyBob {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+.animate-buddy-bob {
+  animation: buddyBob 3.4s ease-in-out infinite;
+}
+
+/* Tactile Cambridge Ruled Exam Booklet Surface */
+.sheet-paper-surface {
+  background-color: #FCFBF7;
+  background-image:
+    linear-gradient(90deg, transparent 35px, rgba(225, 29, 72, 0.14) 36px, transparent 37px),
+    linear-gradient(transparent 31px, rgba(14, 165, 233, 0.10) 32px);
+  background-size: 100% 100%, 100% 32px;
+  background-position: 0 0, 0 4px;
+  padding-left: 48px !important;
+  line-height: 32px;
+}
+
+.dark .sheet-paper-surface {
+  background-color: rgba(11, 20, 39, 0.92);
+  background-image:
+    linear-gradient(90deg, transparent 35px, rgba(244, 63, 94, 0.18) 36px, transparent 37px),
+    linear-gradient(transparent 31px, rgba(56, 189, 248, 0.08) 32px);
+  background-size: 100% 100%, 100% 32px;
+  background-position: 0 0, 0 4px;
+  padding-left: 48px !important;
+  line-height: 32px;
+}
+
+.dark body {
+  letter-spacing: 0.006em;
+}
+
+/* Custom clean scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.55);
+}
+
+/* KaTeX math readability in light and dark modes */
+.katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.5rem 0;
+}
+
+.dark .katex {
+  color: #f1f5f9;
+}
+
+/* Clean Print Stylesheet for Answer Sheets & Past Papers */
+@media print {
+  header,
+  nav,
+  .no-print {
+    display: none !important;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  .print-container {
+    box-shadow: none !important;
+    border: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: 100% !important;
+  }
+
+  .print-break-inside-avoid {
+    break-inside: avoid;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,164 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated Cambridge student profile, learning preferences, and progress metrics.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the student owner."
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Display name of the student."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254,
+          "description": "Verified Google email address (PII, owner-only access)."
+        },
+        "qualification": {
+          "type": "string",
+          "enum": ["O Level", "IGCSE"],
+          "maxLength": 20,
+          "description": "Primary Cambridge qualification target."
+        },
+        "level": {
+          "type": "string",
+          "enum": ["Foundation", "Intermediate", "A* Distinction"],
+          "maxLength": 20,
+          "description": "Current preparation level."
+        },
+        "targetSubjects": {
+          "type": "array",
+          "description": "Bounded list of selected Cambridge subjects (max 30)."
+        },
+        "completedTopics": {
+          "type": "array",
+          "description": "Bounded list of mastered topic tags (max 120)."
+        },
+        "weakTopics": {
+          "type": "array",
+          "description": "Bounded list of weak topic summaries (max 20)."
+        },
+        "recentMistakes": {
+          "type": "array",
+          "description": "Bounded list of recent examiner feedback summaries (max 20)."
+        },
+        "questionsSolvedCount": {
+          "type": "number",
+          "description": "Total number of marked/solved Cambridge questions."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "studentName",
+        "email",
+        "qualification",
+        "level",
+        "targetSubjects",
+        "completedTopics",
+        "weakTopics",
+        "recentMistakes",
+        "questionsSolvedCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PaperAttempt": {
+      "title": "PaperAttempt",
+      "description": "Student's saved written answers, self/AI marks, and preferred solving mode for a specific Cambridge paper or topical worksheet.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the student owner."
+        },
+        "paperId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Sanitized identifier for the paper or topical worksheet."
+        },
+        "paperCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Official Cambridge paper code or topical label."
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Cambridge subject name."
+        },
+        "preferredMode": {
+          "type": "string",
+          "enum": ["single", "sheet"],
+          "maxLength": 16,
+          "description": "Last used solving mode: one question at a time or full paper sheet."
+        },
+        "answers": {
+          "type": "object",
+          "description": "Map of question ID to written student solution text."
+        },
+        "marks": {
+          "type": "object",
+          "description": "Map of question ID to awarded numeric marks."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when attempt was first saved."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when attempt was last saved."
+        }
+      },
+      "required": [
+        "ownerId",
+        "paperId",
+        "paperCode",
+        "subject",
+        "preferredMode",
+        "answers",
+        "marks",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Owner-only student profile and learning telemetry."
+    },
+    "/users/{userId}/attempts/{paperId}": {
+      "schema": { "$ref": "PaperAttempt" },
+      "description": "Owner-only saved exam sheet answers and marks per paper."
+    }
+  }
+}

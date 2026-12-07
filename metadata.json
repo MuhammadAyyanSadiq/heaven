@@ -1,0 +1,8 @@
+{
+  "name": "Remix Kiyani Cambridge Academy",
+  "description": "Cambridge O Level and IGCSE past paper library, AI step-by-step question solver, official marking schemes, and printable answer sheets founded by Sarang Kiyani.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

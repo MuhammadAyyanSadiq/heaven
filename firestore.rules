@@ -1,0 +1,193 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: deny all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Security Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // --- Array & Schema Validation Helpers ---
+    function isBoundedStringList(arr, maxLen) {
+      return arr is list
+        && arr.size() <= maxLen
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 160));
+    }
+
+    function isBoundedMapList(arr, maxLen) {
+      return arr is list
+        && arr.size() <= maxLen
+        && (arr.size() == 0 || arr[0] is map);
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'ownerId', 'studentName', 'email', 'qualification', 'level',
+          'targetSubjects', 'completedTopics', 'weakTopics', 'recentMistakes',
+          'questionsSolvedCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'studentName', 'email', 'qualification', 'level',
+          'targetSubjects', 'completedTopics', 'weakTopics', 'recentMistakes',
+          'questionsSolvedCount', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.qualification in ['O Level', 'IGCSE']
+        && data.level in ['Foundation', 'Intermediate', 'A* Distinction']
+        && isBoundedStringList(data.targetSubjects, 30)
+        && isBoundedStringList(data.completedTopics, 120)
+        && isBoundedMapList(data.weakTopics, 20)
+        && isBoundedStringList(data.recentMistakes, 20)
+        && (data.questionsSolvedCount is int || data.questionsSolvedCount is float)
+        && data.questionsSolvedCount >= 0
+        && data.questionsSolvedCount <= 100000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPaperAttempt(data) {
+      return data.keys().hasAll([
+          'ownerId', 'paperId', 'paperCode', 'subject',
+          'preferredMode', 'answers', 'marks', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'paperId', 'paperCode', 'subject',
+          'preferredMode', 'answers', 'marks', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.paperId)
+        && data.paperCode is string && data.paperCode.size() >= 1 && data.paperCode.size() <= 64
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 100
+        && data.preferredMode in ['single', 'sheet']
+        && data.answers is map && data.answers.size() <= 250
+        && data.marks is map && data.marks.size() <= 250
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection: /users/{userId} (PII Isolated strictly to owner) ---
+    match /users/{userId} {
+      allow get: if isValidId(userId)
+        && isOwner(userId)
+        && (resource == null || !('ownerId' in existing()) || existing().ownerId == request.auth.uid);
+
+      allow list: if isOwner(userId)
+        && existing().ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && userId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && isOwner(userId)
+        && (!('ownerId' in existing()) || existing().ownerId == request.auth.uid)
+        && (!('ownerId' in existing()) || incoming().ownerId == existing().ownerId)
+        && incoming().ownerId == request.auth.uid
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && (
+          (
+            (!('ownerId' in existing()) || !('createdAt' in existing()) || !('email' in existing()) || !(existing().email is string))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+                'ownerId', 'studentName', 'email', 'qualification', 'level', 'targetSubjects',
+                'completedTopics', 'weakTopics', 'recentMistakes',
+                'questionsSolvedCount', 'createdAt', 'updatedAt'
+              ])
+          )
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+                'studentName', 'qualification', 'level', 'targetSubjects',
+                'completedTopics', 'weakTopics', 'recentMistakes',
+                'questionsSolvedCount', 'updatedAt'
+              ])
+        );
+
+      allow delete: if false;
+
+      // --- Subcollection: /users/{userId}/attempts/{paperId} (Master Gate) ---
+      match /attempts/{paperId} {
+        allow get: if isValidId(userId)
+          && isValidId(paperId)
+          && isOwner(userId)
+          && (resource == null || existing().ownerId == request.auth.uid)
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && (!('ownerId' in get(/databases/$(database)/documents/users/$(userId)).data)
+              || get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid);
+
+        allow list: if isOwner(userId)
+          && existing().ownerId == request.auth.uid
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && (!('ownerId' in get(/databases/$(database)/documents/users/$(userId)).data)
+              || get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid);
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(paperId)
+          && isValidPaperAttempt(incoming())
+          && userId == request.auth.uid
+          && incoming().paperId == paperId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(paperId)
+          && isValidPaperAttempt(incoming())
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().paperId == existing().paperId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'answers', 'marks', 'preferredMode', 'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(paperId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
+      }
+    }
+  }
+}
