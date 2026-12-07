@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Loader2, MailCheck, RefreshCw } from 'lucide-react';
 import { AboutUsView } from './components/AboutUsView';
 import { AnswerSheetView } from './components/AnswerSheetView';
+import { AuthWelcomeGate } from './components/AuthWelcomeGate';
 import { FloatingMiniSarangBuddy } from './components/FloatingMiniSarangBuddy';
 import { HomeLandingView } from './components/HomeLandingView';
 import { PastPaperLibrary } from './components/PastPaperLibrary';
@@ -154,8 +156,11 @@ export default function App() {
     emailVerified,
     authReady,
     profileReady,
+    signingIn,
     loadOrInitUserProfile,
     saveUserProfile,
+    resendVerification,
+    refreshEmailVerification,
   } = useAuth();
   const { notifySpecialOccasion } = useSarangBuddy();
 
@@ -250,6 +255,14 @@ export default function App() {
     if (!authReady) return;
     if (!user) {
       sawSignedOutRef.current = true;
+      hydratedProfileUidRef.current = null;
+      profileDirtyRef.current = false;
+      setStudentProfile(DEFAULT_STUDENT_PROFILE);
+      try {
+        localStorage.removeItem(STORAGE_KEYS.studentProfile);
+      } catch {
+        // ignore
+      }
       return;
     }
     if (sawSignedOutRef.current) {
@@ -369,14 +382,30 @@ export default function App() {
   const [prefillUploadPaper, setPrefillUploadPaper] =
     useState<CataloguePaperEntry | null>(null);
 
-  // Sign-In Modal State (optional Google cloud sync)
+  // Sign-In Modal State
   const [signInModalOpen, setSignInModalOpen] = useState(false);
   const [signInModalReason, setSignInModalReason] = useState<string | undefined>(undefined);
+  const [verificationFeedback, setVerificationFeedback] = useState<string | null>(null);
+  const [verificationDismissed, setVerificationDismissed] = useState(false);
   const pendingAuthActionRef = useRef<(() => void) | null>(null);
 
   // Contextual Ask Sarang Drawer
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerContext, setDrawerContext] = useState<SarangDrawerContext | null>(null);
+
+  useEffect(() => {
+    setVerificationFeedback(null);
+    setVerificationDismissed(false);
+  }, [user?.uid, emailVerified]);
+
+  useEffect(() => {
+    if (user?.displayName && studentProfile.studentName === DEFAULT_STUDENT_PROFILE.studentName) {
+      setStudentProfile((prev) => ({
+        ...prev,
+        studentName: user.displayName || prev.studentName,
+      }));
+    }
+  }, [user?.displayName, studentProfile.studentName]);
 
   const handleOpenPaper = (
     paper: PastPaper,
@@ -586,6 +615,48 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  if (!authReady) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-academy-aura-light dark:bg-academy-aura-dark text-slate-900 dark:text-slate-100 p-6">
+        <div className="flex flex-col items-center gap-4 text-center">
+          <div className="w-12 h-12 rounded-2xl overflow-hidden border border-amber-300/45 shadow-md bg-[#071122]">
+            <img
+              src="/src/assets/images/heaven_celestial_crest_1796472221606.jpg"
+              alt="Heaven"
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover"
+            />
+          </div>
+          <div className="flex items-center gap-2.5 text-sm font-medium text-slate-600 dark:text-slate-300">
+            <Loader2 className="w-4 h-4 animate-spin text-[#064E3B] dark:text-sky-400" />
+            <span>Preparing Heaven...</span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <AuthWelcomeGate
+        founderPhoto={founderPhoto}
+        theme={theme}
+        onToggleTheme={handleThemeChange}
+        onAuthenticated={(studentName) => {
+          sawSignedOutRef.current = false;
+          if (studentName) {
+            setStudentProfile((prev) =>
+              prev.studentName === DEFAULT_STUDENT_PROFILE.studentName
+                ? { ...prev, studentName }
+                : prev
+            );
+          }
+          notifySpecialOccasion('signin');
+        }}
+      />
+    );
+  }
+
   return (
     <div className="relative min-h-screen flex flex-col bg-academy-aura-light dark:bg-academy-aura-dark text-slate-900 dark:text-slate-100 transition-colors duration-200">
       {/* Subtle fixed ambient architectural texture */}
@@ -604,6 +675,60 @@ export default function App() {
             setSignInModalOpen(true);
           }}
         />
+
+        {!emailVerified && !verificationDismissed && (
+          <div className="no-print border-b border-amber-200/80 dark:border-amber-900/60 bg-amber-50/90 dark:bg-amber-950/35 backdrop-blur-sm">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="flex items-center gap-2 text-amber-950 dark:text-amber-100">
+                <MailCheck className="w-4 h-4 text-amber-700 dark:text-amber-300 shrink-0" />
+                <span>
+                  {verificationFeedback ||
+                    `Signed in as ${user.email}. Studying is saved on this device — verify your email link to enable Cloud Sync across devices.`}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={signingIn}
+                  onClick={async () => {
+                    const ok = await refreshEmailVerification();
+                    if (ok) {
+                      setVerificationFeedback('Email verified! Cloud Sync is now active.');
+                    } else {
+                      setVerificationFeedback(
+                        `Not verified yet — open the link sent to ${user.email}, then tap again.`
+                      );
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#064E3B] dark:bg-sky-500 text-white dark:text-slate-950 font-semibold hover:opacity-90 cursor-pointer disabled:opacity-60"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>I Verified My Email</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={signingIn}
+                  onClick={async () => {
+                    const resent = await resendVerification();
+                    if (resent) {
+                      setVerificationFeedback(`Verification link resent to ${user.email}.`);
+                    }
+                  }}
+                  className="px-2.5 py-1 rounded-lg border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 font-medium hover:bg-amber-100/80 dark:hover:bg-amber-900/40 cursor-pointer disabled:opacity-60"
+                >
+                  Resend Link
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVerificationDismissed(true)}
+                  className="px-2 py-1 text-amber-800 dark:text-amber-300 hover:underline cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         <main className="flex-1">
         {activeView === 'home' && (
@@ -811,7 +936,7 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Google Sign-In Gate Modal */}
+      {/* Sign-In / Verification Modal */}
       <SignInGateModal
         open={signInModalOpen}
         reason={signInModalReason}

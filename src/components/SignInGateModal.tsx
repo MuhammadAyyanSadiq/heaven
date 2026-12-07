@@ -83,26 +83,14 @@ export const SignInGateModal: React.FC<SignInGateModalProps> = ({
     if (mode === 'signup') {
       const created = await signUpWithEmailPassword(fullName, email, password);
       if (created) {
-        if (created.emailVerified) {
-          onSuccess();
-        } else {
-          setStatusNotice(
-            `Verification link sent to ${created.email}. Open the email link to activate cross-device Heaven Cloud Sync.`
-          );
-        }
+        onSuccess();
       }
       return;
     }
 
     const signedIn = await signInWithEmailPassword(email, password);
     if (signedIn) {
-      if (signedIn.emailVerified) {
-        onSuccess();
-      } else {
-        setStatusNotice(
-          `Signed in to Heaven! Please verify ${signedIn.email} to enable cloud sync across devices.`
-        );
-      }
+      onSuccess();
     }
   };
 
@@ -188,7 +176,7 @@ export const SignInGateModal: React.FC<SignInGateModalProps> = ({
                     Confirm {user?.email} to activate Heaven Cloud Sync
                   </p>
                   <p>
-                    You are signed in locally right now and can keep solving papers. Click the link
+                    You are signed in on this device and can keep solving papers. Click the link
                     in your inbox, then tap <strong>I Verified My Email</strong> to sync answers
                     across all devices.
                   </p>
@@ -300,7 +288,7 @@ export const SignInGateModal: React.FC<SignInGateModalProps> = ({
                       autoComplete="name"
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
-                      placeholder="e.g. Ayyan Kiyani"
+                      placeholder="Enter your full name"
                       className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-900 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500"
                     />
                   </div>
@@ -387,7 +375,7 @@ export const SignInGateModal: React.FC<SignInGateModalProps> = ({
                 <button
                   type="submit"
                   disabled={signingIn}
-                  className="w-full inline-flex items-center justify-center gap-2.5 px-5 py-3.5 rounded-xl bg-[#064E3B] hover:bg-[#053F30] dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 text-sm font-semibold shadow-sm transition-colors cursor-pointer disabled:opacity-60"
+                  className="w-full inline-flex items-center justify-center gap-2.5 px-5 py-3 rounded-xl bg-[#064E3B] hover:bg-[#053F30] dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 text-sm font-semibold shadow-sm transition-colors cursor-pointer disabled:opacity-60"
                 >
                   {signingIn ? (
                     <>
@@ -417,7 +405,7 @@ export const SignInGateModal: React.FC<SignInGateModalProps> = ({
                     onClick={() => switchMode('signin')}
                     className="w-full text-center text-xs font-semibold text-sky-700 dark:text-sky-400 hover:underline cursor-pointer pt-1"
                   >
-                    ← Back to Sign in to Heaven
+                    Back to Sign in to Heaven
                   </button>
                 )}
               </form>

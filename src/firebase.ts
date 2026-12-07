@@ -11,13 +11,25 @@ import {
   signOut,
   updateProfile,
 } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
+import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+
+export async function testConnection() {
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
+}
+
+void testConnection();
 
 googleProvider.setCustomParameters({
   prompt: 'select_account',
@@ -27,13 +39,30 @@ export async function signInWithGooglePopup() {
   return signInWithPopup(auth, googleProvider);
 }
 
+function getHeavenActionCodeSettings() {
+  if (typeof window === 'undefined') return undefined;
+  const host = window.location.hostname.toLowerCase();
+  if (host === 'heaven-app.com' || host === 'www.heaven-app.com') {
+    return {
+      url: 'https://heaven-app.com',
+      handleCodeInApp: false,
+    };
+  }
+  return undefined;
+}
+
 export async function signUpWithEmail(fullName: string, email: string, password: string) {
   const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
   const cleanName = fullName.trim().slice(0, 120);
   if (cleanName) {
     await updateProfile(cred.user, { displayName: cleanName });
   }
-  await sendEmailVerification(cred.user);
+  const settings = getHeavenActionCodeSettings();
+  try {
+    await sendEmailVerification(cred.user, settings);
+  } catch {
+    // Allow immediate access; student can resend verification link from the top bar
+  }
   return cred;
 }
 
@@ -42,12 +71,14 @@ export async function signInWithEmail(email: string, password: string) {
 }
 
 export async function sendHeavenPasswordReset(email: string) {
-  return sendPasswordResetEmail(auth, email.trim());
+  const settings = getHeavenActionCodeSettings();
+  return sendPasswordResetEmail(auth, email.trim(), settings);
 }
 
 export async function resendVerificationEmail() {
   if (!auth.currentUser) return;
-  return sendEmailVerification(auth.currentUser);
+  const settings = getHeavenActionCodeSettings();
+  return sendEmailVerification(auth.currentUser, settings);
 }
 
 export async function reloadCurrentUser() {

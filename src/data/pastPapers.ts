@@ -6,7 +6,7 @@ const PUBLIC_DOMAIN =
     import.meta.env &&
     typeof import.meta.env.VITE_PUBLIC_DOMAIN === 'string' &&
     import.meta.env.VITE_PUBLIC_DOMAIN.trim()) ||
-  'custom.com';
+  'heaven-app.com';
 
 export const FOUNDER_PROFILE = {
   name: 'Sir Sarang Kiyani',

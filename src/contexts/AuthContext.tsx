@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import {
   doc,
@@ -26,6 +26,15 @@ import { StudentLearningProfile, StudentLevel } from '../types/sarang';
 
 export type SolvingModePreference = 'single' | 'sheet';
 
+export interface HeavenUser {
+  uid: string;
+  email: string | null;
+  displayName: string | null;
+  photoURL: string | null;
+  emailVerified: boolean;
+  authSource: 'firebase' | 'heaven-server';
+}
+
 export interface SavedPaperAttempt {
   exists: boolean;
   paperId: string;
@@ -37,19 +46,19 @@ export interface SavedPaperAttempt {
 }
 
 interface AuthContextValue {
-  user: User | null;
+  user: HeavenUser | null;
   emailVerified: boolean;
   authReady: boolean;
   profileReady: boolean;
   signingIn: boolean;
   authError: string | null;
-  signInWithGoogle: () => Promise<User | null>;
-  signInWithEmailPassword: (email: string, password: string) => Promise<User | null>;
+  signInWithGoogle: () => Promise<HeavenUser | null>;
+  signInWithEmailPassword: (email: string, password: string) => Promise<HeavenUser | null>;
   signUpWithEmailPassword: (
     fullName: string,
     email: string,
     password: string
-  ) => Promise<User | null>;
+  ) => Promise<HeavenUser | null>;
   sendPasswordReset: (email: string) => Promise<boolean>;
   resendVerification: () => Promise<boolean>;
   refreshEmailVerification: () => Promise<boolean>;
@@ -72,11 +81,37 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+function toHeavenUserFromFirebase(fbUser: User): HeavenUser {
+  return {
+    uid: fbUser.uid,
+    email: fbUser.email,
+    displayName: fbUser.displayName,
+    photoURL: fbUser.photoURL,
+    emailVerified: Boolean(fbUser.emailVerified),
+    authSource: 'firebase',
+  };
+}
+
+function getErrorCode(err: unknown): string {
+  if (typeof err === 'object' && err !== null && 'code' in err) {
+    return String((err as { code?: unknown }).code || '');
+  }
+  return '';
+}
+
+function shouldFallbackToHeavenServer(err: unknown): boolean {
+  const code = getErrorCode(err);
+  const raw = err instanceof Error ? err.message : String(err || '');
+  return (
+    code === 'auth/operation-not-allowed' ||
+    code === 'auth/configuration-not-found' ||
+    raw.includes('operation-not-allowed') ||
+    raw.includes('configuration-not-found')
+  );
+}
+
 function formatAuthError(err: unknown): string | null {
-  const code =
-    typeof err === 'object' && err !== null && 'code' in err
-      ? String((err as { code?: unknown }).code || '')
-      : '';
+  const code = getErrorCode(err);
   const rawMessage = err instanceof Error ? err.message : String(err || '');
 
   if (code === 'auth/popup-closed-by-user' || rawMessage.includes('popup-closed-by-user')) {
@@ -89,10 +124,14 @@ function formatAuthError(err: unknown): string | null {
     return 'Popup blocked by browser. Please allow popups for this site and try again.';
   }
   if (code === 'auth/unauthorized-domain' || rawMessage.includes('unauthorized-domain')) {
-    return 'This site domain is not yet authorised in Authentication settings.';
+    return 'This domain could not complete external verification. Please use Email & Password inside Heaven.';
   }
-  if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
-    return 'Incorrect email or password. Please check your details or use Forgot password.';
+  if (
+    code === 'auth/invalid-credential' ||
+    code === 'auth/wrong-password' ||
+    code === 'auth/user-not-found'
+  ) {
+    return 'Incorrect email or password. Please check your details and try again.';
   }
   if (code === 'auth/email-already-in-use') {
     return 'An account with this email already exists in Heaven. Switch to Sign In instead.';
@@ -106,8 +145,8 @@ function formatAuthError(err: unknown): string | null {
   if (code === 'auth/too-many-requests') {
     return 'Too many attempts. Please wait a minute before trying again.';
   }
-  if (code === 'auth/operation-not-allowed') {
-    return 'Email & Password sign-in needs to be enabled in Firebase Console → Authentication → Sign-in method.';
+  if (code === 'auth/operation-not-allowed' || code === 'auth/configuration-not-found') {
+    return 'Password reset emails are unavailable in this preview. Please sign in with your password or create a new Heaven account.';
   }
   if (code === 'auth/network-request-failed' || rawMessage.includes('network-request-failed')) {
     return 'Network error while signing in to Heaven. Check your connection and try again.';
@@ -155,7 +194,7 @@ function sanitizeProfilePayload(
     ownerId: uid,
     studentName:
       (profile.studentName || 'Cambridge Scholar').trim().slice(0, 120) || 'Cambridge Scholar',
-    email: cleanEmail.length >= 3 ? cleanEmail : 'student@custom.com',
+    email: cleanEmail.length >= 3 ? cleanEmail : 'student@heaven-app.com',
     qualification,
     level,
     targetSubjects: sanitizeStringList(profile.targetSubjects, 30, 120),
@@ -192,33 +231,116 @@ function sanitizeMarksMap(raw: Record<string, number>): Record<string, number> {
   return out;
 }
 
+async function readApiJson<T>(res: Response, fallbackMsg: string): Promise<T> {
+  const text = await res.text();
+  let parsed: Record<string, unknown> = {};
+  if (text) {
+    try {
+      parsed = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      if (!res.ok) throw new Error(fallbackMsg);
+      throw new Error('Received an unexpected server response.');
+    }
+  }
+  if (!res.ok) {
+    const err = new Error(typeof parsed.error === 'string' ? parsed.error : fallbackMsg) as Error & {
+      code?: string;
+    };
+    if (typeof parsed.code === 'string') err.code = parsed.code;
+    throw err;
+  }
+  return parsed as T;
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<User | null>(null);
-  const [emailVerified, setEmailVerified] = useState(false);
-  const [authReady, setAuthReady] = useState(false);
+  const [firebaseUser, setFirebaseUser] = useState<HeavenUser | null>(null);
+  const [heavenServerUser, setHeavenServerUser] = useState<HeavenUser | null>(null);
+  const [firebaseChecked, setFirebaseChecked] = useState(false);
+  const [serverChecked, setServerChecked] = useState(false);
   const [profileReady, setProfileReady] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
-      setUser(firebaseUser);
-      setEmailVerified(Boolean(firebaseUser?.emailVerified));
-      setAuthReady(true);
-      if (!firebaseUser || !firebaseUser.emailVerified) {
-        setProfileReady(false);
-      }
-    });
-    return unsubscribe;
+  // In-memory session bearer token for Heaven server sessions (never persisted to localStorage)
+  const serverTokenRef = useRef<string | null>(null);
+
+  const user = heavenServerUser ?? firebaseUser;
+  const emailVerified = Boolean(user?.emailVerified);
+  const authReady = firebaseChecked && serverChecked;
+
+  const getServerAuthHeaders = useCallback((): Record<string, string> => {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'XMLHttpRequest',
+    };
+    if (serverTokenRef.current) {
+      headers.Authorization = `Bearer ${serverTokenRef.current}`;
+    }
+    return headers;
   }, []);
 
-  const signInWithGoogle = useCallback(async () => {
+  useEffect(() => {
+    let active = true;
+    const unsubscribe = onAuthStateChanged(auth, (fbUser) => {
+      if (!active) return;
+      setFirebaseUser(fbUser ? toHeavenUserFromFirebase(fbUser) : null);
+      setFirebaseChecked(true);
+    });
+
+    fetch('/api/auth/session', {
+      headers: { 'X-Requested-With': 'XMLHttpRequest' },
+    })
+      .then((res) =>
+        readApiJson<{ authenticated?: boolean; user?: HeavenUser | null; token?: string | null }>(
+          res,
+          'Unable to check Heaven session.'
+        )
+      )
+      .then((data) => {
+        if (!active) return;
+        if (data.authenticated && data.user) {
+          serverTokenRef.current = data.token || null;
+          setHeavenServerUser({
+            ...data.user,
+            emailVerified: true,
+            authSource: 'heaven-server',
+          });
+        } else {
+          serverTokenRef.current = null;
+          setHeavenServerUser(null);
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+        serverTokenRef.current = null;
+        setHeavenServerUser(null);
+      })
+      .finally(() => {
+        if (active) setServerChecked(true);
+      });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!user || !user.emailVerified) {
+      setProfileReady(false);
+    }
+  }, [user]);
+
+  const signInWithGoogle = useCallback(async (): Promise<HeavenUser | null> => {
     setSigningIn(true);
     setAuthError(null);
     try {
       const cred = await signInWithGooglePopup();
-      setEmailVerified(Boolean(cred.user.emailVerified));
-      return cred.user;
+      const mapped = toHeavenUserFromFirebase(cred.user);
+      setHeavenServerUser(null);
+      serverTokenRef.current = null;
+      setFirebaseUser(mapped);
+      return mapped;
     } catch (err: unknown) {
       const friendly = formatAuthError(err);
       if (friendly) {
@@ -230,29 +352,97 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
-  const signInWithEmailPassword = useCallback(async (email: string, password: string) => {
-    if (!email.trim() || !password) {
-      setAuthError('Please enter both your email address and password.');
-      return null;
-    }
-    setSigningIn(true);
-    setAuthError(null);
-    try {
-      const cred = await signInWithEmail(email, password);
-      setUser(cred.user);
-      setEmailVerified(Boolean(cred.user.emailVerified));
-      return cred.user;
-    } catch (err: unknown) {
-      const friendly = formatAuthError(err);
-      if (friendly) setAuthError(friendly);
-      return null;
-    } finally {
-      setSigningIn(false);
-    }
-  }, []);
+  const signInWithHeavenServer = useCallback(
+    async (email: string, password: string): Promise<HeavenUser> => {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: JSON.stringify({ email: email.trim(), password }),
+      });
+      const data = await readApiJson<{ user: HeavenUser; token: string }>(
+        res,
+        'Incorrect email or password. Please check your details.'
+      );
+      serverTokenRef.current = data.token;
+      const cleanUser: HeavenUser = {
+        ...data.user,
+        emailVerified: true,
+        authSource: 'heaven-server',
+      };
+      setHeavenServerUser(cleanUser);
+      return cleanUser;
+    },
+    []
+  );
+
+  const signUpWithHeavenServer = useCallback(
+    async (fullName: string, email: string, password: string): Promise<HeavenUser> => {
+      const res = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: JSON.stringify({
+          fullName: fullName.trim(),
+          email: email.trim(),
+          password,
+        }),
+      });
+      const data = await readApiJson<{ user: HeavenUser; token: string }>(
+        res,
+        'Unable to create your Heaven account.'
+      );
+      serverTokenRef.current = data.token;
+      const cleanUser: HeavenUser = {
+        ...data.user,
+        emailVerified: true,
+        authSource: 'heaven-server',
+      };
+      setHeavenServerUser(cleanUser);
+      return cleanUser;
+    },
+    []
+  );
+
+  const signInWithEmailPassword = useCallback(
+    async (email: string, password: string): Promise<HeavenUser | null> => {
+      if (!email.trim() || !password) {
+        setAuthError('Please enter both your email address and password.');
+        return null;
+      }
+      setSigningIn(true);
+      setAuthError(null);
+      try {
+        try {
+          const cred = await signInWithEmail(email, password);
+          serverTokenRef.current = null;
+          setHeavenServerUser(null);
+          const mapped = toHeavenUserFromFirebase(cred.user);
+          setFirebaseUser(mapped);
+          return mapped;
+        } catch (fbErr: unknown) {
+          if (shouldFallbackToHeavenServer(fbErr) || getErrorCode(fbErr) === 'auth/user-not-found') {
+            return await signInWithHeavenServer(email, password);
+          }
+          throw fbErr;
+        }
+      } catch (err: unknown) {
+        const friendly = formatAuthError(err);
+        if (friendly) setAuthError(friendly);
+        return null;
+      } finally {
+        setSigningIn(false);
+      }
+    },
+    [signInWithHeavenServer]
+  );
 
   const signUpWithEmailPassword = useCallback(
-    async (fullName: string, email: string, password: string) => {
+    async (fullName: string, email: string, password: string): Promise<HeavenUser | null> => {
       if (!fullName.trim()) {
         setAuthError('Please enter your name for your Heaven student sheet.');
         return null;
@@ -264,10 +454,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setSigningIn(true);
       setAuthError(null);
       try {
-        const cred = await signUpWithEmail(fullName, email, password);
-        setUser(cred.user);
-        setEmailVerified(Boolean(cred.user.emailVerified));
-        return cred.user;
+        try {
+          const cred = await signUpWithEmail(fullName, email, password);
+          serverTokenRef.current = null;
+          setHeavenServerUser(null);
+          const mapped = toHeavenUserFromFirebase(cred.user);
+          setFirebaseUser(mapped);
+          return mapped;
+        } catch (fbErr: unknown) {
+          if (shouldFallbackToHeavenServer(fbErr)) {
+            return await signUpWithHeavenServer(fullName, email, password);
+          }
+          throw fbErr;
+        }
       } catch (err: unknown) {
         const friendly = formatAuthError(err);
         if (friendly) setAuthError(friendly);
@@ -276,7 +475,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setSigningIn(false);
       }
     },
-    []
+    [signUpWithHeavenServer]
   );
 
   const sendPasswordReset = useCallback(async (email: string) => {
@@ -299,6 +498,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const resendVerification = useCallback(async () => {
+    if (heavenServerUser) return true;
     setSigningIn(true);
     setAuthError(null);
     try {
@@ -311,15 +511,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } finally {
       setSigningIn(false);
     }
-  }, []);
+  }, [heavenServerUser]);
 
   const refreshEmailVerification = useCallback(async () => {
+    if (heavenServerUser) return true;
     setSigningIn(true);
     setAuthError(null);
     try {
       const refreshed = await reloadCurrentUser();
       const verified = Boolean(refreshed?.emailVerified);
-      setEmailVerified(verified);
+      if (refreshed) {
+        setFirebaseUser(toHeavenUserFromFirebase(refreshed));
+      }
       return verified;
     } catch (err: unknown) {
       const friendly = formatAuthError(err);
@@ -328,18 +531,51 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } finally {
       setSigningIn(false);
     }
-  }, []);
+  }, [heavenServerUser]);
 
   const logout = useCallback(async () => {
     setProfileReady(false);
-    setEmailVerified(false);
-    await signOutUser();
-  }, []);
+    const hadServer = Boolean(heavenServerUser || serverTokenRef.current);
+    serverTokenRef.current = null;
+    setHeavenServerUser(null);
+    if (hadServer) {
+      try {
+        await fetch('/api/auth/logout', {
+          method: 'POST',
+          headers: { 'X-Requested-With': 'XMLHttpRequest' },
+        });
+      } catch {
+        // ignore logout cleanup network errors
+      }
+    }
+    if (auth.currentUser) {
+      await signOutUser();
+    }
+    setFirebaseUser(null);
+  }, [heavenServerUser]);
 
   const clearAuthError = useCallback(() => setAuthError(null), []);
 
   const loadOrInitUserProfile = useCallback(
     async (fallbackProfile: StudentLearningProfile): Promise<StudentLearningProfile | null> => {
+      if (heavenServerUser) {
+        try {
+          const res = await fetch('/api/account/profile', {
+            headers: getServerAuthHeaders(),
+          });
+          const data = await readApiJson<{ profile?: StudentLearningProfile }>(
+            res,
+            'Unable to load your Heaven profile.'
+          );
+          const loaded = data.profile || fallbackProfile;
+          setProfileReady(true);
+          return loaded;
+        } catch {
+          setProfileReady(true);
+          return fallbackProfile;
+        }
+      }
+
       const current = auth.currentUser;
       if (!current || !current.emailVerified) return null;
       const userPath = `users/${current.uid}`;
@@ -368,10 +604,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               : current.displayName || fallbackProfile.studentName,
           qualification: loadedQualification,
           level: loadedLevel,
-          targetSubjects:
-            Array.isArray(data.targetSubjects)
-              ? sanitizeStringList(data.targetSubjects, 30, 120)
-              : sanitizeStringList(fallbackProfile.targetSubjects, 30, 120),
+          targetSubjects: Array.isArray(data.targetSubjects)
+            ? sanitizeStringList(data.targetSubjects, 30, 120)
+            : sanitizeStringList(fallbackProfile.targetSubjects, 30, 120),
           completedTopics: sanitizeStringList(data.completedTopics, 120, 160),
           weakTopics: sanitizeWeakTopics(data.weakTopics),
           recentMistakes: sanitizeStringList(data.recentMistakes, 20, 160),
@@ -381,11 +616,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               : 0,
         };
 
-        // Backfill legacy user docs that may lack ownerId, createdAt, or required fields
         if (typeof data.ownerId !== 'string' || !data.createdAt || typeof data.email !== 'string') {
           const normalized = sanitizeProfilePayload(
             current.uid,
-            current.email || (typeof data.email === 'string' ? data.email : 'student@custom.com'),
+            current.email || (typeof data.email === 'string' ? data.email : 'student@heaven-app.com'),
             loadedProfile
           );
           try {
@@ -405,7 +639,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       const initialData = sanitizeProfilePayload(
         current.uid,
-        current.email || 'student@custom.com',
+        current.email || 'student@heaven-app.com',
         {
           ...fallbackProfile,
           studentName: current.displayName || fallbackProfile.studentName,
@@ -434,18 +668,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         questionsSolvedCount: initialData.questionsSolvedCount,
       };
     },
-    []
+    [heavenServerUser, getServerAuthHeaders]
   );
 
   const saveUserProfile = useCallback(
     async (profile: StudentLearningProfile) => {
+      if (!profileReady) return;
+
+      if (heavenServerUser) {
+        await fetch('/api/account/profile', {
+          method: 'PUT',
+          headers: getServerAuthHeaders(),
+          body: JSON.stringify({ profile }),
+        });
+        return;
+      }
+
       const current = auth.currentUser;
-      if (!current || !current.emailVerified || !profileReady) return;
+      if (!current || !current.emailVerified) return;
       const userPath = `users/${current.uid}`;
       const userRef = doc(db, 'users', current.uid);
       const payload = sanitizeProfilePayload(
         current.uid,
-        current.email || 'student@custom.com',
+        current.email || 'student@heaven-app.com',
         profile
       );
 
@@ -478,14 +723,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         handleFirestoreError(err, OperationType.UPDATE, userPath);
       }
     },
-    [profileReady]
+    [heavenServerUser, profileReady, getServerAuthHeaders]
   );
 
   const loadPaperAttempt = useCallback(
     async (paperId: string): Promise<SavedPaperAttempt | null> => {
-      const current = auth.currentUser;
-      if (!current || !current.emailVerified || !profileReady) return null;
+      if (!profileReady) return null;
       const safeId = toFirestoreSafeId(paperId);
+
+      if (heavenServerUser) {
+        const res = await fetch(`/api/account/attempts/${encodeURIComponent(safeId)}`, {
+          headers: getServerAuthHeaders(),
+        });
+        const data = await readApiJson<{ attempt?: SavedPaperAttempt }>(
+          res,
+          'Unable to load saved paper attempt.'
+        );
+        return data.attempt || null;
+      }
+
+      const current = auth.currentUser;
+      if (!current || !current.emailVerified) return null;
       const attemptPath = `users/${current.uid}/attempts/${safeId}`;
       const attemptRef = doc(db, 'users', current.uid, 'attempts', safeId);
 
@@ -522,7 +780,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         handleFirestoreError(err, OperationType.GET, attemptPath);
       }
     },
-    [profileReady]
+    [heavenServerUser, profileReady, getServerAuthHeaders]
   );
 
   const savePaperAttempt = useCallback(
@@ -534,16 +792,33 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       answers: Record<string, string>;
       marks: Record<string, number>;
     }) => {
-      const current = auth.currentUser;
-      if (!current || !current.emailVerified || !profileReady) return;
+      if (!profileReady) return;
       const safeId = toFirestoreSafeId(params.paperId);
-      const attemptPath = `users/${current.uid}/attempts/${safeId}`;
-      const attemptRef = doc(db, 'users', current.uid, 'attempts', safeId);
-
       const cleanAnswers = sanitizeAnswersMap(params.answers);
       const cleanMarks = sanitizeMarksMap(params.marks);
       const cleanMode: SolvingModePreference =
         params.preferredMode === 'sheet' ? 'sheet' : 'single';
+
+      if (heavenServerUser) {
+        const res = await fetch(`/api/account/attempts/${encodeURIComponent(safeId)}`, {
+          method: 'PUT',
+          headers: getServerAuthHeaders(),
+          body: JSON.stringify({
+            paperCode: (params.paperCode || 'PRACTICE').trim().slice(0, 64),
+            subject: (params.subject || 'Cambridge').trim().slice(0, 100),
+            preferredMode: cleanMode,
+            answers: cleanAnswers,
+            marks: cleanMarks,
+          }),
+        });
+        await readApiJson<{ ok?: boolean }>(res, 'Unable to save paper attempt.');
+        return;
+      }
+
+      const current = auth.currentUser;
+      if (!current || !current.emailVerified) return;
+      const attemptPath = `users/${current.uid}/attempts/${safeId}`;
+      const attemptRef = doc(db, 'users', current.uid, 'attempts', safeId);
 
       let existingSnap;
       try {
@@ -581,7 +856,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       }
     },
-    [profileReady]
+    [heavenServerUser, profileReady, getServerAuthHeaders]
   );
 
   return (

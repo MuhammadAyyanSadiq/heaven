@@ -140,6 +140,11 @@ export const SarangAIPage: React.FC<SarangAIPageProps> = ({
   // Voice input state
   const [isListening, setIsListening] = useState(false);
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const lastFailedSendRef = useRef<{
+    text: string;
+    attachments: SarangAttachment[];
+    userMessageId: string;
+  } | null>(null);
 
   // Personalised practice question modal/card
   const [practiceQuestion, setPracticeQuestion] = useState<PersonalisedPracticeQuestion | null>(
@@ -181,12 +186,38 @@ export const SarangAIPage: React.FC<SarangAIPageProps> = ({
     });
   };
 
+  const resolveSupportedMime = (file: File): string | null => {
+    const raw = (file.type || '').toLowerCase().trim();
+    if (raw === 'image/jpg') return 'image/jpeg';
+    if (
+      ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/heic', 'image/heif', 'application/pdf'].includes(
+        raw
+      )
+    ) {
+      return raw;
+    }
+    const lower = file.name.toLowerCase();
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    if (lower.endsWith('.gif')) return 'image/gif';
+    if (lower.endsWith('.heic')) return 'image/heic';
+    if (lower.endsWith('.heif')) return 'image/heif';
+    if (lower.endsWith('.pdf')) return 'application/pdf';
+    return null;
+  };
+
   const handleFileAttach = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     e.target.value = '';
     setStreamError(null);
 
     files.forEach((file) => {
+      const mimeType = resolveSupportedMime(file);
+      if (!mimeType) {
+        setStreamError(`"${file.name}" is not a supported image or PDF format.`);
+        return;
+      }
       if (file.size > 8 * 1024 * 1024) {
         setStreamError(`"${file.name}" exceeds the 8 MB upload limit.`);
         return;
@@ -195,11 +226,15 @@ export const SarangAIPage: React.FC<SarangAIPageProps> = ({
       reader.onload = () => {
         const result = String(reader.result || '');
         const base64 = result.split(',')[1] || '';
+        if (!base64) {
+          setStreamError(`"${file.name}" appears to be empty.`);
+          return;
+        }
         setAttachments((prev) => [
           ...prev,
           {
             name: file.name,
-            mimeType: file.type || 'application/octet-stream',
+            mimeType,
             base64,
             sizeBytes: file.size,
           },
@@ -214,7 +249,11 @@ export const SarangAIPage: React.FC<SarangAIPageProps> = ({
 
   const toggleVoiceInput = () => {
     if (isListening && recognitionRef.current) {
-      recognitionRef.current.stop();
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        // ignore
+      }
       setIsListening(false);
       return;
     }
@@ -229,32 +268,47 @@ export const SarangAIPage: React.FC<SarangAIPageProps> = ({
       return;
     }
 
-    const rec = new SpeechRec();
-    rec.lang = 'en-GB';
-    rec.interimResults = false;
-    rec.maxAlternatives = 1;
-    rec.onresult = (event) => {
-      const transcript = event.results?.[0]?.[0]?.transcript || '';
-      if (transcript) {
-        setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
-      }
-    };
-    rec.onerror = () => setIsListening(false);
-    rec.onend = () => setIsListening(false);
-    recognitionRef.current = rec;
-    setIsListening(true);
-    rec.start();
+    try {
+      const rec = new SpeechRec();
+      rec.lang = 'en-GB';
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      rec.onresult = (event) => {
+        const transcript = event.results?.[0]?.[0]?.transcript || '';
+        if (transcript) {
+          setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
+        }
+      };
+      rec.onerror = () => setIsListening(false);
+      rec.onend = () => setIsListening(false);
+      recognitionRef.current = rec;
+      setIsListening(true);
+      rec.start();
+    } catch {
+      setIsListening(false);
+      setStreamError('Unable to access microphone voice input in this browser window.');
+    }
   };
 
-  const sendMessage = async (overridePrompt?: string) => {
+  const sendMessage = async (
+    overridePrompt?: string,
+    overrideAttachments?: SarangAttachment[],
+    replaceUserMessageId?: string
+  ) => {
     if (!activeConversation || isStreaming) return;
     const text = (overridePrompt ?? input).trim();
-    if (!text && attachments.length === 0) return;
+    const activeAttachments = overrideAttachments ?? attachments;
+    if (!text && activeAttachments.length === 0) return;
 
     setStreamError(null);
-    const currentAttachments = [...attachments];
+    lastFailedSendRef.current = null;
+    const currentAttachments = [...activeAttachments];
     if (!overridePrompt) setInput('');
-    setAttachments([]);
+    if (!overrideAttachments) setAttachments([]);
+
+    const baseMessages = replaceUserMessageId
+      ? activeConversation.messages.filter((m) => m.id !== replaceUserMessageId)
+      : activeConversation.messages;
 
     const userMessage: SarangChatMessage = {
       id: `msg-u-${Date.now()}`,
@@ -278,11 +332,11 @@ export const SarangAIPage: React.FC<SarangAIPageProps> = ({
     };
 
     const updatedTitle =
-      activeConversation.messages.length === 0
+      baseMessages.length === 0
         ? (text || currentAttachments[0]?.name || 'Cambridge Study Session').slice(0, 46)
         : activeConversation.title;
 
-    const updatedMessages = [...activeConversation.messages, userMessage, placeholderAssistant];
+    const updatedMessages = [...baseMessages, userMessage, placeholderAssistant];
     let latestConv: SarangConversation = {
       ...activeConversation,
       title: updatedTitle,
@@ -297,7 +351,7 @@ export const SarangAIPage: React.FC<SarangAIPageProps> = ({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          messages: [...activeConversation.messages, userMessage].map((m) => ({
+          messages: [...baseMessages, userMessage].map((m) => ({
             role: m.role,
             content: m.content,
           })),
@@ -401,6 +455,11 @@ export const SarangAIPage: React.FC<SarangAIPageProps> = ({
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Unable to reach Sarang AI.';
       setStreamError(msg);
+      lastFailedSendRef.current = {
+        text,
+        attachments: currentAttachments,
+        userMessageId: userMessage.id,
+      };
       latestConv = {
         ...latestConv,
         messages: latestConv.messages.filter((m) => m.id !== assistantId),
@@ -482,7 +541,7 @@ export const SarangAIPage: React.FC<SarangAIPageProps> = ({
     a.href = url;
     a.download = `sarang-ai-solution-${Date.now()}.txt`;
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const activeSubject = activeConversation?.subject || 'Any Cambridge Subject';
@@ -1044,8 +1103,22 @@ export const SarangAIPage: React.FC<SarangAIPageProps> = ({
 
           {/* Stream Error */}
           {streamError && (
-            <div className="mx-5 mb-3 rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 px-3.5 py-2 text-xs text-red-700 dark:text-red-200">
-              {streamError}
+            <div className="mx-5 mb-3 rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 px-3.5 py-2.5 text-xs text-red-700 dark:text-red-200 flex flex-wrap items-center justify-between gap-2">
+              <span>{streamError}</span>
+              {lastFailedSendRef.current && (
+                <button
+                  type="button"
+                  disabled={isStreaming}
+                  onClick={() => {
+                    const pending = lastFailedSendRef.current;
+                    if (!pending) return;
+                    void sendMessage(pending.text, pending.attachments, pending.userMessageId);
+                  }}
+                  className="px-2.5 py-1 rounded-md bg-red-600 hover:bg-red-700 text-white font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  Try Again
+                </button>
+              )}
             </div>
           )}
 

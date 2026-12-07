@@ -56,7 +56,10 @@ function sanitizeSvg(rawSvg: string): string {
   if (!rawSvg) return '';
   return rawSvg
     .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
-    .replace(/\son\w+\s*=\s*("[^"]*"|'[^']*')/gi, '');
+    .replace(/<foreignObject[\s\S]*?>[\s\S]*?<\/foreignObject>/gi, '')
+    .replace(/<iframe[\s\S]*?>[\s\S]*?<\/iframe>/gi, '')
+    .replace(/\son\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/(href|xlink:href)\s*=\s*["']\s*javascript:[^"']*["']/gi, '');
 }
 
 async function parseJsonResponse<T>(
@@ -164,7 +167,13 @@ export const QuestionSolverWorkspace: React.FC<QuestionSolverWorkspaceProps> = (
       return;
     }
     if (!raw.startsWith('data:')) {
-      setPdfObjectUrl(raw);
+      const trimmed = raw.trim();
+      const safe =
+        trimmed.startsWith('blob:') ||
+        trimmed.startsWith('https://') ||
+        trimmed.startsWith('http://') ||
+        trimmed.startsWith('/');
+      setPdfObjectUrl(safe ? trimmed : null);
       return;
     }
     try {
@@ -184,7 +193,7 @@ export const QuestionSolverWorkspace: React.FC<QuestionSolverWorkspaceProps> = (
         URL.revokeObjectURL(blobUrl);
       };
     } catch {
-      setPdfObjectUrl(raw);
+      setPdfObjectUrl(null);
     }
   }, [paper.pdfDataUrl]);
 
@@ -528,13 +537,41 @@ export const QuestionSolverWorkspace: React.FC<QuestionSolverWorkspaceProps> = (
       }
       return;
     }
+    const lower = file.name.toLowerCase();
+    const rawType = (file.type || '').toLowerCase();
+    const resolvedMime =
+      rawType === 'image/jpg'
+        ? 'image/jpeg'
+        : ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/heic', 'image/heif'].includes(
+            rawType
+          )
+        ? rawType
+        : lower.endsWith('.jpg') || lower.endsWith('.jpeg')
+        ? 'image/jpeg'
+        : lower.endsWith('.webp')
+        ? 'image/webp'
+        : lower.endsWith('.gif')
+        ? 'image/gif'
+        : lower.endsWith('.png')
+        ? 'image/png'
+        : '';
+    if (!resolvedMime) {
+      if (currentQuestion) {
+        setSolveErrors((prev) => ({
+          ...prev,
+          [currentQuestion.id]: 'Please select a PNG, JPEG, WEBP, or GIF image.',
+        }));
+      }
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       const result = String(reader.result || '');
       const base64 = result.split(',')[1] || '';
+      if (!base64) return;
       setCustomImagePreview({
         base64,
-        mimeType: file.type || 'image/png',
+        mimeType: resolvedMime,
         name: file.name,
       });
     };
@@ -980,6 +1017,24 @@ export const QuestionSolverWorkspace: React.FC<QuestionSolverWorkspaceProps> = (
       )}
     </div>
   );
+
+  if (!currentQuestion) {
+    return (
+      <section className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-16 text-center space-y-4">
+        <p className="text-sm text-slate-600 dark:text-slate-300">
+          This paper currently has no loaded questions.
+        </p>
+        <button
+          type="button"
+          onClick={onBackToLibrary}
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#064E3B] dark:bg-sky-500 text-white dark:text-slate-950 text-xs font-semibold cursor-pointer"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>Back to Papers</span>
+        </button>
+      </section>
+    );
+  }
 
   const isMarkSchemeVisible = Boolean(revealedMarkSchemes[currentQuestion.id]);
   const aiSolution = aiSolutions[currentQuestion.id];

@@ -432,7 +432,20 @@ export const UploadPaperView: React.FC<UploadPaperViewProps> = ({
               </label>
               <select
                 value={qualification}
-                onChange={(e) => setQualification(e.target.value as Qualification)}
+                onChange={(e) => {
+                  const nextQual = e.target.value as Qualification;
+                  setQualification(nextQual);
+                  const found = ALL_CAMBRIDGE_SUBJECTS.find((s) => s.name === subject);
+                  if (found) {
+                    const code =
+                      nextQual === 'O Level' && found.oLevelCode !== '—'
+                        ? found.oLevelCode.split(' ')[0]
+                        : found.igcseCode !== '—'
+                        ? found.igcseCode
+                        : found.oLevelCode;
+                    setSyllabusCode(code);
+                  }
+                }}
                 className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
               >
                 <option value="O Level">Cambridge O Level</option>
@@ -629,7 +642,14 @@ export const UploadPaperView: React.FC<UploadPaperViewProps> = ({
               </label>
               <select
                 value={kbSubject}
-                onChange={(e) => setKbSubject(e.target.value)}
+                onChange={(e) => {
+                  const nextSub = e.target.value;
+                  setKbSubject(nextSub);
+                  const found = ALL_CAMBRIDGE_SUBJECTS.find((s) => s.name === nextSub);
+                  if (found) {
+                    setKbCode(`${found.oLevelCode} / ${found.igcseCode}`);
+                  }
+                }}
                 className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
               >
                 {ALL_CAMBRIDGE_SUBJECTS.map((s) => (
